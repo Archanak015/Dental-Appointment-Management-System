@@ -3,7 +3,10 @@ import axios from 'axios';
 import './App.css';
 
 // --- API CONFIGURATION ---
-const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000').replace(/\/+$/, '');
+const API_URL = (
+  process.env.REACT_APP_API_URL ||
+  (process.env.NODE_ENV === 'development' ? 'http://localhost:5000' : '')
+).replace(/\/+$/, '');
 
 // --- IMAGE LINKS ---
 const IMAGES = {
@@ -171,8 +174,15 @@ function App() {
   const handleSendOtp = async () => {
     if (!validateInputs()) return;
     setLoading(true);
-    try { await axios.post(`${API_URL}/send-otp`, { phone, name: username }); setOtpSent(true); alert(`OTP sent to ${phone}`); }
-    catch (error) { alert("Failed to send SMS."); } finally { setLoading(false); }
+    try {
+      const res = await axios.post(`${API_URL}/send-otp`, { phone, name: username });
+      setOtpSent(true);
+      alert(res.data?.demoMode ? res.data.message : `OTP sent to ${phone}`);
+    } catch (error) {
+      alert("Failed to send SMS.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleVerifyAndRegister = async () => {
@@ -217,8 +227,8 @@ function App() {
       Promise.all([loadMyAppointments(), loadClinicInfo(), loadPublicReviews()]).then(() => { setLoading(false); });
   };
 
-  //const handleBook = async () => { if(!date) return alert("Select a date"); await axios.post(`${API_URL}/book`, { date, service, UserId: user.id }); alert("Booking Request Sent!"); setActiveTab('my_appointments'); refreshPatientData(); };
   const handleBook = async () => {
+    if (!date) return alert("Select a date");
     const selectedService = SERVICES_DATA.find(s => s.title === service);
     await axios.post(`${API_URL}/book`, { 
         date, 
@@ -229,7 +239,7 @@ function App() {
     alert("Booking Request Sent!");
     setActiveTab('my_appointments');
     refreshPatientData();
-};
+  };
   
   const handleAccept = async (id) => {
     const time = assignTime[id]; if (!time) return alert("Select time first.");
@@ -243,11 +253,6 @@ function App() {
     }
     const res = await axios.put(`${API_URL}/accept/${id}`, { time: formattedTime });
     alert(res.data.message); loadAdminData();
-  };
-
-  const handleComplete = async (id) => {
-      if(!window.confirm("Mark checkup as Completed? SMS will be sent.")) return;
-      try { const res = await axios.put(`${API_URL}/complete/${id}`); alert(res.data.message); loadAdminData(); } catch(e) { alert("Error updating status."); }
   };
 
   const handleDecline = async (id) => { 

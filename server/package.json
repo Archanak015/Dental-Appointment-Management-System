@@ -1,7 +1,7 @@
 {
   "name": "server",
   "version": "1.0.0",
-  "description": "",
+  "description": "Backend API server for Amrutha Dental Clinic",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
@@ -12,13 +12,18 @@
   "author": "",
   "license": "ISC",
   "type": "commonjs",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "dependencies": {
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.2.1",
     "mysql2": "^3.15.3",
-    "nodemon": "^3.1.11",
     "sequelize": "^6.37.7",
     "twilio": "^5.10.7"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.11"
   }
 }
