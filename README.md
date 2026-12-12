@@ -1,30 +1,78 @@
-# Dental Appointment Management System
+# Dental Appointment Management System (Amrutha Dental Clinic)
 
-Full-stack dental appointment management system built with React, Node.js, Express, MySQL, and Twilio.
+Full-stack dental clinic appointment and patient management web application built with **React**, **Node.js**, **Express**, **Sequelize**, **MySQL**, and optional **Twilio** SMS notifications.
 
-## Local setup
+## Features
 
-1. Copy `server/.env.example` to `server/.env` and set your MySQL credentials. Set Twilio credentials to enable OTP and appointment SMS.
-2. In `server`, run `npm install` and then `npm start`.
-3. Copy `client/.env.example` to `client/.env`, then in `client` run `npm install` and `npm start`.
+- **Patient Portal**
+  - Mobile OTP login (supports **Twilio SMS** when configured, or automatic **Demo OTP `123456`** when Twilio credentials are omitted)
+  - Service catalog with pricing and expected sittings
+  - Appointment booking (excludes Sundays) and appointment history tracking
+  - Star-rating feedback submission & public clinic reviews
+  - Patient profile management, clinic hours, and embedded clinic location map
+- **Doctor / Admin Portal**
+  - Search and filter appointments by patient/service name, date range, and time period
+  - Approve requests with time-slot conflict checking, or decline/delete appointments
+  - Multi-sitting treatment progress tracking and next-sitting scheduling
+  - Toggle patient feedback visibility (Public / Hidden)
+  - Update clinic working hours and days
 
-The server requires `DB_NAME`, `DB_USER`, `DB_PASSWORD`, and `DB_HOST`. `DB_PORT` defaults to `3306`; `PORT` defaults to `5000` for local use. Twilio credentials are optional for starting the server, but SMS features require all three `TWILIO_*` values.
+## Project Structure
 
-## Deploying on Render
+- `client/` — React frontend (Vercel-ready, includes `client/vercel.json` SPA rewrites)
+- `server/` — Express + Sequelize REST API (Render-ready, includes `/health` check & cloud MySQL SSL support)
 
-### Backend web service
+## Local Setup
 
-- **Root Directory:** `server`
-- **Build Command:** `npm install`
-- **Start Command:** `npm start`
-- **Environment:** Set `DB_NAME`, `DB_USER`, `DB_PASSWORD`, and `DB_HOST` from a reachable MySQL database. Set `DB_PORT` if it is not `3306`. Set `TWILIO_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_PHONE` to enable SMS.
-- Render supplies `PORT`; the server listens on it.
+### 1. Backend (`server/`)
+1. Copy `server/.env.example` to `server/.env` and configure your MySQL credentials (either `DATABASE_URL` or `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`).
+   - Twilio credentials (`TWILIO_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE`) are optional. If omitted, the backend runs in Demo OTP mode (`123456`).
+2. Ensure the MySQL database (e.g., `dental_db`) exists, then run:
+   ```bash
+   cd server
+   npm install
+   npm start
+   ```
+   The API listens on `http://localhost:5000` by default (health check at `/health`).
 
-### Frontend static site
+### 2. Frontend (`client/`)
+1. Copy `client/.env.example` to `client/.env` (defaults to `REACT_APP_API_URL=http://localhost:5000`).
+2. Run:
+   ```bash
+   cd client
+   npm install
+   npm start
+   ```
+   The React app runs at `http://localhost:3000`.
 
-- **Root Directory:** `client`
-- **Build Command:** `npm install && npm run build`
-- **Publish Directory:** `build`
-- **Environment:** Set `REACT_APP_API_URL` to the deployed backend's public URL, without a trailing slash. This value is embedded at build time, so redeploy the static site after changing it.
+## Production Deployment
 
-The API currently permits cross-origin requests using Express CORS defaults. Keep the database and Twilio credentials in Render environment variables; do not commit `.env` files.
+### 1. Database (Railway MySQL or Aiven)
+1. Provision a MySQL database on **Railway** (or **Aiven**).
+2. Copy the public MySQL connection string (`DATABASE_URL` / `MYSQL_PUBLIC_URL`), e.g.:
+   `mysql://user:password@host:port/database`
+
+### 2. Backend (Render)
+1. Create a **Web Service** on [Render](https://render.com) connected to this GitHub repository:
+   - **Root Directory:** `server`
+   - **Build Command:** `npm install`
+   - **Start Command:** `npm start`
+   - **Health Check Path:** `/health`
+2. Set the following **Environment Variables** on Render:
+   - `NODE_ENV=production`
+   - `DATABASE_URL=<your-railway-or-aiven-mysql-url>`
+   - `DB_SSL=true` *(recommended for cloud MySQL / required for Aiven)*
+   - `DB_SSL_REJECT_UNAUTHORIZED=false`
+   - `CORS_ORIGINS=<your-vercel-url>` *(comma-separated, no trailing slash)*
+   - `ADMIN_SECRET=<your-doctor-portal-secret>` *(optional; defaults to `xwan@5847` if unset)*
+   - Optional SMS OTP: `TWILIO_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE`
+
+### 3. Frontend (Vercel)
+1. Import this GitHub repository on [Vercel](https://vercel.com):
+   - **Root Directory:** `client`
+   - **Framework Preset:** `Create React App`
+   - **Build Command:** `npm run build`
+   - **Output Directory:** `build`
+2. Set **Environment Variable** on Vercel:
+   - `REACT_APP_API_URL=https://<your-render-service>.onrender.com` *(no trailing slash)*
+3. Deploy, then add your live Vercel URL to `CORS_ORIGINS` on Render.
