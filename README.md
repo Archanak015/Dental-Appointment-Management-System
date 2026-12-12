@@ -105,8 +105,42 @@ The React app opens at `http://localhost:3000`.
 
 ## Twilio Setup (Optional)
 
-- **With Twilio:** Set `TWILIO_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_PHONE` in `server/.env` / Render Environment Variables to send real SMS OTPs and appointment updates.
-- **Without Twilio:** Leave all three blank. The server starts safely with SMS disabled and enables Demo OTP mode (`123456`).
+SMS notifications (OTP login + appointment confirmation/sitting/completion/cancellation alerts) use the `twilio` Node SDK in `server/index.js`. **Never hardcode Twilio credentials in code.**
+
+### Step-by-Step Setup
+1. **Create a Twilio Account:** Sign up at [twilio.com/try-twilio](https://www.twilio.com/try-twilio) and verify your email and personal phone number.
+2. **Locate Account SID:** In the **Twilio Console** dashboard → **Account Info**, copy your **Account SID** (starts with `AC...`).
+3. **Locate Auth Token:** Directly below Account SID in **Account Info**, click **Show** and copy your **Auth Token**.
+4. **Obtain a Twilio Phone Number:** In the Console → **Phone Numbers → Manage → Buy a number** (or click **Get a Twilio phone number** on the dashboard), choose a number with **SMS** capability, e.g. `+1XXXXXXXXXX`.
+5. **Trial Account Limitations:**
+   - Twilio Trial accounts can **only send SMS to Verified Caller IDs** (numbers you manually verify in **Phone Numbers → Verified Caller IDs**).
+   - Messages include a `"Sent from your Twilio trial account"` prefix.
+   - Sending to unverified patient numbers fails with Twilio error `21608` until you upgrade to a paid account.
+6. **India Compliance / Profile Requirements (`+91` Recipients):**
+   - International SMS from a US Twilio number to India (`+91`) may be restricted or filtered by carriers.
+   - For reliable production SMS delivery in India, **TRAI DLT registration** (Entity ID, Sender ID / Header, and approved OTP/notification message templates) and Twilio Regulatory Bundle / Business Profile verification are required, along with enabling **India (IN)** under **Messaging → Settings → Geo Permissions**.
+7. **Configure Environment Variables (Never Hardcode):**
+   - **Local (`server/.env`):**
+     ```env
+     TWILIO_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     TWILIO_AUTH_TOKEN=your_auth_token_here
+     TWILIO_PHONE=+1xxxxxxxxxx
+     ```
+   - **Production (Render → Environment):** Add the same three keys (`TWILIO_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE`) in the Render dashboard.
+8. **How to Test SMS:**
+   - Start the backend (`npm start` in `server/`) and verify startup logs show `📱 Twilio SMS enabled.` and `GET /health` returns `"otpMode": "twilio"`.
+   - On a Trial account, add your test `+91` phone number under **Verified Caller IDs** in Twilio Console, then enter that 10-digit number in Patient Login → **Get OTP** and verify the SMS arrives.
+   - If Twilio rejects a send (e.g., unverified Trial number), `/send-otp` returns HTTP `500` (`Failed to send SMS`) without crashing the server, and appointment status updates still succeed (`Confirmed (SMS Failed)`).
+9. **Fallback Behavior When No Twilio Number / Credentials Are Available:**
+   - If any of `TWILIO_SID`, `TWILIO_AUTH_TOKEN`, or `TWILIO_PHONE` is missing (or invalid), the server **boots normally** with SMS disabled (`otpMode: "demo"`).
+   - `POST /send-otp` automatically stores and announces **Demo OTP `123456`** (`{ success: true, message: "Demo Mode: Use OTP 123456", demoMode: true }`) so patient login and all other APIs continue working without Twilio.
+   - Appointment confirmation/completion/cancellation routes skip SMS and still save updates in MySQL.
+
+### Optional Production SMS Alternatives (Especially for India)
+If Twilio international/DLT setup is inconvenient for production in India, you can replace the `sendSms(to, body)` helper in `server/index.js` with an India-first SMS provider such as:
+- **MSG91** or **Fast2SMS** (built-in DLT OTP flows and straightforward `+91` delivery)
+- **2Factor.in** (simple REST API for Indian OTP SMS)
+- **AWS SNS** (pay-as-you-go transactional SMS with DLT support)
 
 ## Backend Deployment (Render)
 
