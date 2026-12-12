@@ -3,8 +3,7 @@ import axios from 'axios';
 import './App.css';
 
 // --- API CONFIGURATION ---
-const API_URL = 'http://localhost:5000';
-//const API_URL = 'https://dental-clinic-app-1.onrender.com'; 
+const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000').replace(/\/+$/, '');
 
 // --- IMAGE LINKS ---
 const IMAGES = {

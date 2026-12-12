@@ -8,7 +8,12 @@ const app = express();
 app.use(express.json());
 app.use(cors());
 
-// --- 1. CONNECT TO DATABASE ---
+const requiredDatabaseVariables = ['DB_NAME', 'DB_USER', 'DB_PASSWORD', 'DB_HOST'];
+const missingDatabaseVariables = requiredDatabaseVariables.filter((name) => !process.env[name]);
+if (missingDatabaseVariables.length > 0) {
+  throw new Error(`Missing required database environment variables: ${missingDatabaseVariables.join(', ')}`);
+}
+
 const sequelize = new Sequelize(
   process.env.DB_NAME, 
   process.env.DB_USER, 
@@ -16,7 +21,7 @@ const sequelize = new Sequelize(
   {
     host: process.env.DB_HOST,
     dialect: 'mysql', 
-    port: process.env.DB_PORT || 3306,
+    port: Number(process.env.DB_PORT || 3306),
     /*dialectOptions: {
         ssl: {
             require: true,
@@ -59,8 +64,10 @@ const ClinicInfo = sequelize.define('ClinicInfo', {
 User.hasMany(Appointment);
 Appointment.belongsTo(User);
 
-// Sync Database
-sequelize.sync({ alter: true }).then(async () => {
+async function startServer() {
+  await sequelize.authenticate();
+  await sequelize.sync({ alter: true });
+
   const info = await ClinicInfo.findOne();
   if (!info) {
     await ClinicInfo.create({ 
@@ -72,10 +79,17 @@ sequelize.sync({ alter: true }).then(async () => {
         contactEmail: "contact@amruthadental.com"
     });
   }
-  console.log("✅ Database Synced & Updated!");
-});
+  console.log('Database connected and synced.');
 
-const client = new Twilio(process.env.TWILIO_SID, process.env.TWILIO_AUTH_TOKEN);
+  const PORT = process.env.PORT || 5000;
+  app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+  });
+}
+
+const client = process.env.TWILIO_SID && process.env.TWILIO_AUTH_TOKEN
+  ? new Twilio(process.env.TWILIO_SID, process.env.TWILIO_AUTH_TOKEN)
+  : null;
 
 // --- 3. ROUTES ---
 
@@ -165,6 +179,27 @@ app.put('/accept/:id', async (req, res) => {
         res.json({ message: "Confirmed & SMS Sent" });
     } catch(e) { res.json({ message: "Confirmed (SMS Failed)" }); }
   } catch (e) { res.status(500).json(e); }
+});
+
+app.put('/complete/:id', async (req, res) => {
+    try {
+        const appt = await Appointment.findByPk(req.params.id, { include: User });
+        if (!appt) return res.status(404).json({ message: 'Not Found' });
+
+        appt.status = 'completed';
+        await appt.save();
+
+        try {
+            await client.messages.create({
+                body: `Your appointment for ${appt.service} on ${appt.date} is complete. Thank you for choosing Amrutha Dental Clinic.`,
+                from: process.env.TWILIO_PHONE,
+                to: appt.User.phone
+            });
+            res.json({ message: 'Completed & SMS Sent' });
+        } catch (e) {
+            res.json({ message: 'Completed (SMS Failed)' });
+        }
+    } catch (e) { res.status(500).json(e); }
 });
 
 app.put('/complete-sitting/:id', async (req, res) => {
@@ -287,4 +322,7 @@ app.put('/schedule-next/:id', async (req, res) => {
     } catch (e) { res.status(500).json(e); }
 });
 
-app.listen(5000, () => console.log("🚀 Server running on 5000"));
+startServer().catch((error) => {
+  console.error('Failed to start server:', error);
+  process.exitCode = 1;
+});
