@@ -14,6 +14,10 @@ const allowedOrigins = rawCorsOrigins
   .map((origin) => origin.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
+if (process.env.NODE_ENV !== 'production' && allowedOrigins.length > 0 && !allowedOrigins.includes('http://localhost:3000')) {
+  allowedOrigins.push('http://localhost:3000');
+}
+
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -80,7 +84,7 @@ function createSequelizeInstance() {
     port: parsedConfig.port,
     dialect: 'mysql',
     dialectOptions,
-    logging: process.env.NODE_ENV === 'production' ? false : false,
+    logging: false,
     pool: {
       max: 5,
       min: 0,
@@ -127,34 +131,6 @@ Appointment.belongsTo(User);
 
 let dbConnected = false;
 
-async function initDatabase() {
-  try {
-    await sequelize.authenticate();
-    const syncOptions = process.env.DB_SYNC_ALTER === 'true' ? { alter: true } : {};
-    await sequelize.sync(syncOptions);
-
-    const info = await ClinicInfo.findOne();
-    if (!info) {
-      await ClinicInfo.create({
-        openTime: '09:00 AM',
-        closeTime: '06:00 PM',
-        days: 'Mon - Sat',
-        address: 'Vidyanagara extension, Chitradurga, Karnataka 577502',
-        contactPhone: '+91 85537 67320',
-        contactEmail: 'contact@amruthadental.com',
-      });
-    }
-    dbConnected = true;
-    console.log('✅ Database Connected, Synced & Ready!');
-  } catch (error) {
-    dbConnected = false;
-    const detail = error?.message || error?.parent?.message || error?.name || String(error);
-    console.error('❌ Database Connection/Sync Failed:', detail);
-  }
-}
-
-initDatabase();
-
 // --- OPTIONAL TWILIO SMS CLIENT ---
 const hasTwilioCreds = Boolean(
   process.env.TWILIO_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_PHONE
@@ -166,11 +142,11 @@ if (hasTwilioCreds) {
     twilioClient = new Twilio(process.env.TWILIO_SID, process.env.TWILIO_AUTH_TOKEN);
     console.log('📱 Twilio SMS enabled.');
   } catch (error) {
-    console.warn('⚠️ Invalid Twilio credentials, falling back to Demo OTP mode:', error.message);
+    console.warn('⚠️ Invalid Twilio credentials, disabling SMS (Demo OTP mode active):', error.message);
     twilioClient = null;
   }
 } else {
-  console.log('ℹ️ Twilio credentials not set. Running in Demo OTP mode (OTP: 123456).');
+  console.log('ℹ️ Twilio credentials not set. SMS disabled; running in Demo OTP mode (OTP: 123456).');
 }
 
 async function sendSms(to, body) {
@@ -188,8 +164,8 @@ async function sendSms(to, body) {
 // --- 3. ROUTES ---
 app.get('/', (req, res) => {
   res.json({
+    message: 'Dental Appointment API is running successfully!',
     status: 'ok',
-    service: 'Amrutha Dental Clinic API',
     database: dbConnected ? 'connected' : 'disconnected',
     otpMode: twilioClient ? 'twilio' : 'demo',
   });
@@ -212,7 +188,7 @@ app.post('/send-otp', async (req, res) => {
     return res.status(400).json({ success: false, message: 'Phone number is required' });
   }
 
-  const formattedNum = phone.startsWith('+') ? phone : '+91' + phone;
+  const formattedNum = String(phone).startsWith('+') ? String(phone) : '+91' + phone;
 
   if (!twilioClient) {
     otpStore[formattedNum] = DEMO_OTP;
@@ -243,10 +219,11 @@ app.post('/verify-otp', (req, res) => {
     return res.status(400).json({ success: false, message: 'Phone and OTP are required' });
   }
 
-  const formattedNum = phone.startsWith('+') ? phone : '+91' + phone;
+  const formattedNum = String(phone).startsWith('+') ? String(phone) : '+91' + phone;
   const savedOtp = otpStore[formattedNum];
+  const isDemoFallbackValid = !twilioClient && String(otp) === DEMO_OTP;
 
-  if ((savedOtp && parseInt(savedOtp, 10) === parseInt(otp, 10)) || String(otp) === DEMO_OTP) {
+  if ((savedOtp && String(savedOtp) === String(otp)) || isDemoFallbackValid) {
     delete otpStore[formattedNum];
     return res.json({ success: true, message: 'Verification Successful' });
   }
@@ -259,10 +236,20 @@ app.post('/register', async (req, res) => {
   if (!username || !phone) {
     return res.status(400).json({ message: 'Username and phone are required' });
   }
-  const formattedPhone = phone.startsWith('+') ? phone : '+91' + phone;
-  const adminSecret = process.env.ADMIN_SECRET || 'xwan@5847';
+
+  const formattedPhone = String(phone).startsWith('+') ? String(phone) : '+91' + phone;
+  const adminSecret = process.env.ADMIN_SECRET;
   let role = 'patient';
-  if (secret === adminSecret) role = 'admin';
+
+  if (secret) {
+    if (!adminSecret) {
+      return res.status(503).json({ message: 'Doctor portal secret is not configured on the server' });
+    }
+    if (secret !== adminSecret) {
+      return res.status(401).json({ message: 'Invalid doctor secret code' });
+    }
+    role = 'admin';
+  }
 
   try {
     let user = await User.findOne({ where: { phone: formattedPhone } });
@@ -270,6 +257,7 @@ app.post('/register', async (req, res) => {
       user = await User.create({ username, phone: formattedPhone, role });
     } else if (role === 'admin') {
       user.role = 'admin';
+      user.username = username;
       await user.save();
     }
     res.json(user);
@@ -279,8 +267,17 @@ app.post('/register', async (req, res) => {
 });
 
 app.post('/book', async (req, res) => {
+  const { date, service, UserId, totalSittings } = req.body || {};
+  if (!date || !service || !UserId) {
+    return res.status(400).json({ message: 'date, service, and UserId are required' });
+  }
   try {
-    const appt = await Appointment.create(req.body);
+    const appt = await Appointment.create({
+      date,
+      service,
+      UserId,
+      totalSittings: totalSittings || 1,
+    });
     res.json(appt);
   } catch (e) {
     res.status(500).json({ message: 'Booking failed', error: e.message });
@@ -328,7 +325,10 @@ app.get('/reviews', async (req, res) => {
 });
 
 app.put('/accept/:id', async (req, res) => {
-  const { time } = req.body;
+  const { time } = req.body || {};
+  if (!time) {
+    return res.status(400).json({ message: 'Appointment time is required' });
+  }
   try {
     const appt = await Appointment.findByPk(req.params.id, { include: User });
     if (!appt) return res.status(404).json({ message: 'Not Found' });
@@ -351,15 +351,41 @@ app.put('/accept/:id', async (req, res) => {
   }
 });
 
-app.put('/complete-sitting/:id', async (req, res) => {
-  const { nextDate, nextTime } = req.body;
+app.put('/complete/:id', async (req, res) => {
   try {
     const appt = await Appointment.findByPk(req.params.id, { include: User });
     if (!appt) return res.status(404).json({ message: 'Not Found' });
 
-    appt.currentSitting += 1;
+    appt.status = 'completed';
+    await appt.save();
 
-    if (appt.currentSitting < appt.totalSittings) {
+    try {
+      const sms = await sendSms(
+        appt.User?.phone,
+        `Your appointment for ${appt.service} on ${appt.date} is complete. Thank you for choosing Amrutha Dental Clinic.`
+      );
+      return res.json({ message: sms.sent ? 'Completed & SMS Sent' : 'Completed' });
+    } catch (e) {
+      return res.json({ message: 'Completed (SMS Failed)' });
+    }
+  } catch (e) {
+    res.status(500).json({ message: 'Error completing appointment', error: e.message });
+  }
+});
+
+app.put('/complete-sitting/:id', async (req, res) => {
+  const { nextDate, nextTime } = req.body || {};
+  try {
+    const appt = await Appointment.findByPk(req.params.id, { include: User });
+    if (!appt) return res.status(404).json({ message: 'Not Found' });
+
+    const nextSittingCount = appt.currentSitting + 1;
+
+    if (nextSittingCount < appt.totalSittings) {
+      if (!nextDate || !nextTime) {
+        return res.status(400).json({ message: 'nextDate and nextTime are required for remaining sittings' });
+      }
+      appt.currentSitting = nextSittingCount;
       appt.date = nextDate;
       appt.time = nextTime;
       appt.status = 'confirmed';
@@ -375,6 +401,7 @@ app.put('/complete-sitting/:id', async (req, res) => {
         return res.json({ message: 'Sitting Updated (SMS Failed)' });
       }
     } else {
+      appt.currentSitting = nextSittingCount;
       appt.status = 'completed';
       await appt.save();
 
@@ -439,10 +466,10 @@ app.put('/info', async (req, res) => {
   try {
     const info = await ClinicInfo.findOne();
     if (!info) {
-      const created = await ClinicInfo.create(req.body);
+      const created = await ClinicInfo.create(req.body || {});
       return res.json(created);
     }
-    await info.update(req.body);
+    await info.update(req.body || {});
     res.json(info);
   } catch (e) {
     res.status(500).json({ message: 'Failed to update clinic info', error: e.message });
@@ -453,9 +480,10 @@ app.put('/user/:id', async (req, res) => {
   try {
     const user = await User.findByPk(req.params.id);
     if (!user) return res.status(404).json({ message: 'User not found' });
-    if (req.body.username) user.username = req.body.username;
-    if (req.body.email) user.email = req.body.email;
-    if (req.body.age) user.age = req.body.age;
+    const { username, email, age } = req.body || {};
+    if (username) user.username = username;
+    if (email !== undefined) user.email = email;
+    if (age !== undefined) user.age = age;
     await user.save();
     res.json(user);
   } catch (e) {
@@ -464,11 +492,15 @@ app.put('/user/:id', async (req, res) => {
 });
 
 app.put('/feedback/:id', async (req, res) => {
+  const { rating, review } = req.body || {};
+  if (!rating || Number(rating) < 1 || Number(rating) > 5) {
+    return res.status(400).json({ message: 'Rating between 1 and 5 is required' });
+  }
   try {
     const appt = await Appointment.findByPk(req.params.id);
     if (!appt) return res.status(404).json({ message: 'Appointment not found' });
-    appt.rating = req.body.rating;
-    appt.review = req.body.review;
+    appt.rating = rating;
+    appt.review = review || '';
     await appt.save();
     res.json({ message: 'Feedback Submitted' });
   } catch (e) {
@@ -480,45 +512,11 @@ app.put('/feedback-visibility/:id', async (req, res) => {
   try {
     const appt = await Appointment.findByPk(req.params.id);
     if (!appt) return res.status(404).json({ message: 'Appointment not found' });
-    appt.isVisible = req.body.isVisible;
+    appt.isVisible = Boolean(req.body?.isVisible);
     await appt.save();
     res.json({ message: 'Visibility Updated' });
   } catch (e) {
     res.status(500).json({ message: 'Visibility update failed', error: e.message });
-  }
-});
-
-app.put('/schedule-next/:id', async (req, res) => {
-  const { nextDate, nextTime } = req.body;
-  try {
-    const appt = await Appointment.findByPk(req.params.id, { include: User });
-    if (!appt) return res.status(404).json({ message: 'Not Found' });
-
-    appt.currentSitting += 1;
-
-    if (appt.currentSitting < appt.totalSittings) {
-      appt.date = nextDate;
-      appt.time = nextTime;
-      await appt.save();
-
-      try {
-        const sms = await sendSms(
-          appt.User?.phone,
-          `Sitting ${appt.currentSitting} done! Next sitting for ${appt.service} is on ${nextDate} at ${nextTime}.`
-        );
-        return res.json({
-          message: sms.sent ? 'Next sitting scheduled & SMS sent' : 'Next sitting scheduled',
-        });
-      } catch (e) {
-        return res.json({ message: 'Next sitting scheduled (SMS Failed)' });
-      }
-    } else {
-      appt.status = 'completed';
-      await appt.save();
-      return res.json({ message: 'Treatment fully completed!' });
-    }
-  } catch (e) {
-    res.status(500).json({ message: 'Schedule update failed', error: e.message });
   }
 });
 
@@ -532,9 +530,38 @@ app.use((err, req, res, next) => {
   return res.status(500).json({ message: 'Internal server error' });
 });
 
-if (process.env.NODE_ENV === 'production' && allowedOrigins.length === 0) {
-  console.warn('⚠️ CORS_ORIGINS is not set in production. Allowing all origins.');
+// --- 4. STARTUP SEQUENCE: AUTHENTICATE -> SYNC -> LISTEN ---
+async function startServer() {
+  if (process.env.NODE_ENV === 'production' && allowedOrigins.length === 0) {
+    console.warn('⚠️ CORS_ORIGINS is not set in production. Allowing all origins.');
+  }
+
+  await sequelize.authenticate();
+  const syncOptions = process.env.DB_SYNC_ALTER === 'true' ? { alter: true } : {};
+  await sequelize.sync(syncOptions);
+
+  const info = await ClinicInfo.findOne();
+  if (!info) {
+    await ClinicInfo.create({
+      openTime: '09:00 AM',
+      closeTime: '06:00 PM',
+      days: 'Mon - Sat',
+      address: 'Vidyanagara extension, Chitradurga, Karnataka 577502',
+      contactPhone: '+91 85537 67320',
+      contactEmail: 'contact@amruthadental.com',
+    });
+  }
+
+  dbConnected = true;
+  console.log('✅ Database Authenticated, Synced & Ready!');
+
+  const PORT = process.env.PORT || 5000;
+  app.listen(PORT, () => console.log(`🚀 Server running on port ${PORT}`));
 }
 
-const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`🚀 Server running on port ${PORT}`));
+startServer().catch((error) => {
+  dbConnected = false;
+  const detail = error?.message || error?.parent?.message || error?.name || String(error);
+  console.error('❌ Database Connection/Startup Failed:', detail);
+  process.exit(1);
+});

@@ -202,12 +202,12 @@ function App() {
   const handleDoctorLogin = async () => {
       if (!username || !secret) { alert("Enter Name and Secret."); return; }
       try { const res = await axios.post(`${API_URL}/register`, { username, phone: '9999999999', secret }); loginUser(res.data); }
-      catch (e) { alert("Login failed."); }
+      catch (e) { alert(e.response?.data?.message || "Login failed."); }
   };
 
   const loginUser = (userData) => {
     setUser(userData); setUsername(userData.username); setEmail(userData.email || ''); setAge(userData.age || '');
-    if(userData.role === 'admin' || userData.phone === '+919999999999') { setPage('admin-home'); loadAdminData(); } 
+    if(userData.role === 'admin') { setPage('admin-home'); loadAdminData(); } 
     else { 
         setPage('patient-home'); 
         loadClinicInfo(); 
@@ -258,13 +258,13 @@ function App() {
   const handleDecline = async (id) => { 
       if(!window.confirm("Cancel this appointment?")) return; 
       await axios.put(`${API_URL}/decline/${id}`); alert("Cancelled."); 
-      if (user.role === 'admin' || user.phone === '+919999999999') loadAdminData(); else refreshPatientData();
+      if (user.role === 'admin') loadAdminData(); else refreshPatientData();
   };
 
   const handleDelete = async (id) => { 
       if(!window.confirm("Permanently delete this record?")) return;
       await axios.delete(`${API_URL}/appointment/${id}`); alert("Deleted."); 
-      if (user.role === 'admin' || user.phone === '+919999999999') loadAdminData(); else refreshPatientData();
+      if (user.role === 'admin') loadAdminData(); else refreshPatientData();
   };
 
   const handleTimeInput = (id, value) => setAssignTime({ ...assignTime, [id]: value });
@@ -603,7 +603,7 @@ function App() {
                                 <div style={{fontSize:'3rem', color:'#ffb703', cursor:'pointer', margin:'20px 0'}}>
                                    {[1, 2, 3, 4, 5].map((star) => ( <span key={star} onClick={() => setRating(star)}>{star <= rating ? '★' : '☆'}</span> ))}
                                 </div>
-                                <textarea placeholder="Write a short review..." onChange={e => setReview(e.target.value)} style={{width:'100%', minHeight:100}} />
+                                <textarea placeholder="Write a short review..." value={review} onChange={e => setReview(e.target.value)} style={{width:'100%', minHeight:100}} />
                                 <button className="btn-primary" onClick={() => handleSubmitFeedback(appt.id)} style={{marginTop:20}}>Submit Feedback</button>
                             </div>
                         ))
