@@ -124,6 +124,8 @@ function App() {
   }, [authToken]);
 
   const handleLogout = useCallback(() => {
+    localStorage.removeItem('dental_token');
+    localStorage.removeItem('dental_user');
     setAuthToken('');
     setUser(null);
     setOtp('');
@@ -312,7 +314,9 @@ function App() {
     if (token) {
       axios.defaults.headers.common.Authorization = `Bearer ${token}`;
       setAuthToken(token);
+      localStorage.setItem('dental_token', token);
     }
+    localStorage.setItem('dental_user', JSON.stringify(userData));
     setUser(userData);
     setUsername(userData.username);
     setEmail(userData.email || '');
@@ -331,6 +335,21 @@ function App() {
       );
     }
   };
+
+  useEffect(() => {
+    try {
+      const savedToken = localStorage.getItem('dental_token');
+      const savedUserRaw = localStorage.getItem('dental_user');
+      if (savedToken && savedUserRaw) {
+        const parsedUser = JSON.parse(savedUserRaw);
+        loginUser({ ...parsedUser, token: savedToken });
+      }
+    } catch (e) {
+      localStorage.removeItem('dental_token');
+      localStorage.removeItem('dental_user');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSendOtp = async () => {
     if (!validateInputs()) return;
@@ -379,16 +398,15 @@ function App() {
   };
 
   const handleDoctorLogin = async () => {
-    if (!username || !secret) {
-      alert('Enter Name and Secret.');
+    if (!username.trim() || !secret) {
+      alert('Enter Username and Password / Secret.');
       return;
     }
     setLoading(true);
     setErrorMsg('');
     try {
-      const res = await axios.post(`${API_URL}/register`, {
-        username,
-        phone: '9999999999',
+      const res = await axios.post(`${API_URL}/login`, {
+        username: username.trim(),
         secret,
       });
       loginUser(res.data);
@@ -886,7 +904,7 @@ function App() {
           )}
           <input
             aria-label="Full Name"
-            placeholder="Full Name"
+            placeholder={showDoctorLogin ? 'Doctor Username' : 'Full Name'}
             value={username}
             disabled={otpSent && !showDoctorLogin}
             onChange={(e) => setUsername(e.target.value)}
@@ -941,7 +959,7 @@ function App() {
               <input
                 type="password"
                 aria-label="Doctor Secret Code"
-                placeholder="Secret Code"
+                placeholder="Password / Secret Code"
                 value={secret}
                 onChange={(e) => setSecret(e.target.value)}
               />

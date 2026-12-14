@@ -3,6 +3,7 @@ require('dotenv').config();
 const app = require('./src/app');
 const { sequelize, ClinicInfo } = require('./src/models');
 const { setDbConnected } = require('./src/controllers/healthController');
+const { ensureDefaultDoctorAccount } = require('./src/services/doctorSeedService');
 const {
   port,
   isProduction,
@@ -38,6 +39,8 @@ async function startServer() {
       contactEmail: 'contact@amruthadental.com',
     });
   }
+
+  await ensureDefaultDoctorAccount();
 
   setDbConnected(true);
   logger.info('Database authenticated, synced, and ready.');

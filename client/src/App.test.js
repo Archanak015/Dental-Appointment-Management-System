@@ -7,6 +7,7 @@ jest.mock('axios');
 describe('Amrutha Dental Clinic Frontend', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    localStorage.clear();
     window.alert = jest.fn();
     window.confirm = jest.fn(() => true);
   });

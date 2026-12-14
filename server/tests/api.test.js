@@ -64,7 +64,9 @@ jest.mock('../src/models', () => ({
   },
   User: {
     findOne: jest.fn(async ({ where }) => {
-      const found = mockStore.users.find((u) => u.phone === where.phone);
+      const found = mockStore.users.find((u) =>
+        Object.entries(where).every(([key, value]) => u[key] === value)
+      );
       return found ? mockWrapUser(found) : null;
     }),
     findByPk: jest.fn(async (id) => {
@@ -230,10 +232,22 @@ describe('Dental Appointment API (Production Engineering Suite)', () => {
     expect(dupPasswordReg.body.errorCode).toBe('DUPLICATE_PHONE');
 
     const badDoctor = await request(app)
-      .post('/register')
-      .send({ username: 'Dr. Radha', phone: '9999999999', secret: 'wrong-secret' });
+      .post('/login')
+      .send({ username: 'admin', secret: 'wrong-secret' });
     expect(badDoctor.status).toBe(401);
     expect(badDoctor.body.errorCode).toBe('INVALID_ADMIN_SECRET');
+
+    // Default seeded doctor account (admin / admin123) works even without ADMIN_SECRET env var
+    const savedAdminSecret = process.env.ADMIN_SECRET;
+    delete process.env.ADMIN_SECRET;
+    const defaultDoctor = await request(app)
+      .post('/login')
+      .send({ username: 'admin', secret: 'admin123' });
+    expect(defaultDoctor.status).toBe(200);
+    expect(defaultDoctor.body.role).toBe('admin');
+    expect(defaultDoctor.body.username).toBe('admin');
+    expect(defaultDoctor.body.token).toBeTruthy();
+    process.env.ADMIN_SECRET = savedAdminSecret;
 
     const goodDoctor = await request(app)
       .post('/login')

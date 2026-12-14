@@ -54,7 +54,7 @@ const schemas = {
     phone: phoneSchema.optional(),
     secret: z.string().optional(),
     password: z.string().optional(),
-  }).refine((data) => Boolean(data.phone || (data.username && data.secret)), {
+  }).refine((data) => Boolean(data.phone || (data.username && (data.secret || data.password))), {
     message: 'Phone or doctor credentials are required',
   }),
 

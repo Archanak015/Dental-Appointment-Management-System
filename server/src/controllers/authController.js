@@ -10,6 +10,7 @@ const {
   generateRefreshToken,
   verifyRefreshToken,
 } = require('../services/tokenService');
+const { ensureDefaultDoctorAccount } = require('../services/doctorSeedService');
 const logger = require('../config/logger');
 
 const sendOtp = asyncHandler(async (req, res) => {
@@ -32,32 +33,60 @@ const verifyOtpCode = asyncHandler(async (req, res) => {
   return res.json({ success: true, message: 'Verification Successful' });
 });
 
+async function authenticateDoctor({ username, phone, credential }) {
+  await ensureDefaultDoctorAccount();
+
+  if (username) {
+    const matchedDoctor = await User.findOne({ where: { username, role: 'admin' } });
+    if (matchedDoctor && (await compareSecret(credential, matchedDoctor.passwordHash))) {
+      return matchedDoctor;
+    }
+  }
+
+  const isEnvSecretValid = await verifyAdminSecret(credential);
+  if (isEnvSecretValid === true) {
+    const formattedPhone = formatPhoneNumber(phone || '9999999999');
+    const passwordHash = await hashSecret(credential);
+    let user = await User.findOne({ where: { phone: formattedPhone } });
+    if (!user) {
+      user = await User.create({
+        username: username || 'Doctor',
+        phone: formattedPhone,
+        role: 'admin',
+        passwordHash,
+      });
+    } else {
+      user.role = 'admin';
+      if (username) user.username = username;
+      user.passwordHash = passwordHash;
+      await user.save();
+    }
+    return user;
+  }
+
+  return null;
+}
+
 const register = asyncHandler(async (req, res) => {
   const { username, phone, secret, password } = req.body;
   const formattedPhone = formatPhoneNumber(phone);
 
-  let role = 'patient';
-  let passwordHash;
-
   if (secret) {
-    const isValidAdmin = await verifyAdminSecret(secret);
-    if (isValidAdmin === null) {
-      throw new AppError(
-        503,
-        'Doctor portal secret is not configured on the server',
-        'ADMIN_SECRET_UNCONFIGURED'
-      );
+    const doctorUser = await authenticateDoctor({ username, phone, credential: secret });
+    if (!doctorUser) {
+      throw new AppError(401, 'Invalid doctor username or password', 'INVALID_ADMIN_SECRET');
     }
-    if (!isValidAdmin) {
-      throw new AppError(401, 'Invalid doctor secret code', 'INVALID_ADMIN_SECRET');
-    }
-    role = 'admin';
-    passwordHash = await hashSecret(secret);
-  } else if (password) {
-    passwordHash = await hashSecret(password);
-  } else {
-    passwordHash = await generateRandomPasswordHash();
+
+    const token = generateAccessToken(doctorUser);
+    const refreshToken = generateRefreshToken(doctorUser);
+    return res.status(200).json({
+      ...doctorUser.toJSON(),
+      token,
+      refreshToken,
+    });
   }
+
+  const passwordHash = password ? await hashSecret(password) : await generateRandomPasswordHash();
 
   let user = await User.findOne({ where: { phone: formattedPhone } });
   let isNewUser = false;
@@ -67,13 +96,13 @@ const register = asyncHandler(async (req, res) => {
       user = await User.create({
         username,
         phone: formattedPhone,
-        role,
+        role: 'patient',
         passwordHash,
       });
       isNewUser = true;
     } catch (error) {
       if (error.name === 'SequelizeUniqueConstraintError') {
-        if (password && !secret) {
+        if (password) {
           throw new AppError(409, 'Phone number is already registered', 'DUPLICATE_PHONE');
         }
         user = await User.findOne({ where: { phone: formattedPhone } });
@@ -82,11 +111,6 @@ const register = asyncHandler(async (req, res) => {
         throw error;
       }
     }
-  } else if (role === 'admin') {
-    user.role = 'admin';
-    user.username = username;
-    user.passwordHash = passwordHash;
-    await user.save();
   } else if (password) {
     throw new AppError(409, 'Phone number is already registered', 'DUPLICATE_PHONE');
   } else if (!user.passwordHash) {
@@ -106,40 +130,21 @@ const register = asyncHandler(async (req, res) => {
 
 const login = asyncHandler(async (req, res) => {
   const { username, phone, secret, password } = req.body;
+  const doctorCredential = secret || (!phone ? password : null);
 
-  if (secret) {
-    const isValidAdmin = await verifyAdminSecret(secret);
-    if (isValidAdmin === null) {
-      throw new AppError(
-        503,
-        'Doctor portal secret is not configured on the server',
-        'ADMIN_SECRET_UNCONFIGURED'
-      );
-    }
-    if (!isValidAdmin) {
-      throw new AppError(401, 'Invalid doctor secret code', 'INVALID_ADMIN_SECRET');
+  if (doctorCredential) {
+    const doctorUser = await authenticateDoctor({
+      username,
+      phone,
+      credential: doctorCredential,
+    });
+    if (!doctorUser) {
+      throw new AppError(401, 'Invalid doctor username or password', 'INVALID_ADMIN_SECRET');
     }
 
-    const formattedPhone = formatPhoneNumber(phone || '9999999999');
-    const passwordHash = await hashSecret(secret);
-    let user = await User.findOne({ where: { phone: formattedPhone } });
-    if (!user) {
-      user = await User.create({
-        username: username || 'Doctor',
-        phone: formattedPhone,
-        role: 'admin',
-        passwordHash,
-      });
-    } else {
-      user.role = 'admin';
-      if (username) user.username = username;
-      user.passwordHash = passwordHash;
-      await user.save();
-    }
-
-    const token = generateAccessToken(user);
-    const refreshToken = generateRefreshToken(user);
-    return res.json({ ...user.toJSON(), token, refreshToken });
+    const token = generateAccessToken(doctorUser);
+    const refreshToken = generateRefreshToken(doctorUser);
+    return res.json({ ...doctorUser.toJSON(), token, refreshToken });
   }
 
   const formattedPhone = formatPhoneNumber(phone);
