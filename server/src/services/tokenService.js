@@ -88,6 +88,24 @@ function verifyRefreshToken(token) {
   return jwt.verify(token, jwtRefreshSecret);
 }
 
+function generateOtpVerificationToken(phone) {
+  return jwt.sign(
+    { phone, purpose: 'otp_verified' },
+    jwtSecret,
+    { expiresIn: '10m' }
+  );
+}
+
+function verifyOtpVerificationToken(token, expectedPhone) {
+  if (!token) return false;
+  try {
+    const decoded = jwt.verify(token, jwtSecret);
+    return decoded.purpose === 'otp_verified' && decoded.phone === expectedPhone;
+  } catch (e) {
+    return false;
+  }
+}
+
 module.exports = {
   hashSecret,
   generateRandomPasswordHash,
@@ -97,4 +115,6 @@ module.exports = {
   generateRefreshToken,
   verifyAccessToken,
   verifyRefreshToken,
+  generateOtpVerificationToken,
+  verifyOtpVerificationToken,
 };

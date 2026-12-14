@@ -29,12 +29,19 @@ const SERVICES_DATA = [
   { id: 5, title: 'Invisalign', img: IMAGES.implants, desc: 'Clear aligners.', price: 100000, sittings: 10 },
 ];
 
-const getToday = () => new Date().toISOString().split('T')[0];
+const toLocalISODate = (d = new Date()) => {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const getToday = () => toLocalISODate();
 
 const getMaxDate = () => {
   const d = new Date();
   d.setDate(d.getDate() + 5);
-  return d.toISOString().split('T')[0];
+  return toLocalISODate(d);
 };
 
 const formatTime = (time24) => {
@@ -134,6 +141,28 @@ function App() {
     setErrorMsg('');
     setPage('landing');
   }, []);
+
+  useEffect(() => {
+    const interceptorId = axios.interceptors.response.use(
+      (response) => response,
+      (error) => {
+        const code = error?.response?.data?.errorCode;
+        if (
+          error?.response?.status === 401 &&
+          (code === 'AUTH_TOKEN_EXPIRED' ||
+            code === 'AUTH_TOKEN_INVALID' ||
+            code === 'AUTH_TOKEN_MISSING')
+        ) {
+          handleLogout();
+          setErrorMsg('Session expired. Please sign in again.');
+        }
+        return Promise.reject(error);
+      }
+    );
+    return () => {
+      axios.interceptors.response.eject(interceptorId);
+    };
+  }, [handleLogout]);
 
   const handleDateChange = (e) => {
     const val = e.target.value;
@@ -376,10 +405,16 @@ function App() {
     setLoading(true);
     setErrorMsg('');
     try {
-      await axios.post(`${API_URL}/verify-otp`, { phone, otp });
+      const verifyRes = await axios.post(`${API_URL}/verify-otp`, { phone, otp });
+      const verificationToken = verifyRes.data?.verificationToken;
       setTimeout(async () => {
         try {
-          const res = await axios.post(`${API_URL}/register`, { username, phone, secret: '' });
+          const res = await axios.post(`${API_URL}/register`, {
+            username,
+            phone,
+            secret: '',
+            verificationToken,
+          });
           loginUser(res.data);
         } catch (error) {
           const msg = getApiErrorMessage(error, 'Registration Failed.');
@@ -587,6 +622,8 @@ function App() {
         authHeaders()
       );
       alert(res.data.message);
+      setNextSittingDates((prev) => ({ ...prev, [id]: '' }));
+      setNextSittingTimes((prev) => ({ ...prev, [id]: '' }));
       await loadAdminData();
     } catch (e) {
       alert(getApiErrorMessage(e, 'Error updating sitting.'));
@@ -1000,6 +1037,7 @@ function App() {
               onClick={() => {
                 setShowDoctorLogin(!showDoctorLogin);
                 setSecret('');
+                setOtp('');
                 setOtpSent(false);
                 setErrorMsg('');
               }}

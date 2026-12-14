@@ -20,11 +20,27 @@ function assertOwnerOrAdmin(req, appointment) {
   }
 }
 
+function assertValidBookingDate(dateStr) {
+  const parsed = new Date(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new AppError(400, 'Invalid appointment date', 'INVALID_APPOINTMENT_DATE');
+  }
+  const todayUtc = new Date();
+  const todayStr = `${todayUtc.getUTCFullYear()}-${String(todayUtc.getUTCMonth() + 1).padStart(2, '0')}-${String(todayUtc.getUTCDate()).padStart(2, '0')}`;
+  if (dateStr < todayStr) {
+    throw new AppError(400, 'Cannot book an appointment in the past', 'INVALID_APPOINTMENT_DATE');
+  }
+  if (parsed.getUTCDay() === 0) {
+    throw new AppError(400, 'Clinic is closed on Sundays. Please select another date.', 'INVALID_APPOINTMENT_DATE');
+  }
+}
+
 const bookAppointment = asyncHandler(async (req, res) => {
   const { date, service, UserId, totalSittings } = req.body;
   if (req.user.role !== 'admin' && Number(UserId) !== Number(req.user.id)) {
     throw new AppError(403, 'Cannot book appointments for another user', 'FORBIDDEN');
   }
+  assertValidBookingDate(date);
 
   const appt = await Appointment.create({
     date,
@@ -61,6 +77,16 @@ const acceptAppointment = asyncHandler(async (req, res) => {
   if (!appt) {
     throw new AppError(404, 'Not Found', 'APPOINTMENT_NOT_FOUND');
   }
+  if (appt.status !== 'pending') {
+    throw new AppError(409, `Cannot accept appointment with status '${appt.status}'`, 'INVALID_STATUS_TRANSITION');
+  }
+
+  const conflictingAppt = await Appointment.findOne({
+    where: { date: appt.date, time, status: 'confirmed' },
+  });
+  if (conflictingAppt && Number(conflictingAppt.id) !== Number(appt.id)) {
+    throw new AppError(409, `Time ${time} on ${appt.date} is already booked`, 'SLOT_CONFLICT');
+  }
 
   appt.status = 'confirmed';
   appt.time = time;
@@ -81,6 +107,9 @@ const completeAppointment = asyncHandler(async (req, res) => {
   if (!appt) {
     throw new AppError(404, 'Not Found', 'APPOINTMENT_NOT_FOUND');
   }
+  if (appt.status !== 'confirmed') {
+    throw new AppError(409, `Cannot complete appointment with status '${appt.status}'`, 'INVALID_STATUS_TRANSITION');
+  }
 
   appt.status = 'completed';
   await appt.save();
@@ -100,6 +129,9 @@ const completeSitting = asyncHandler(async (req, res) => {
   const appt = await Appointment.findByPk(req.params.id, { include: User });
   if (!appt) {
     throw new AppError(404, 'Not Found', 'APPOINTMENT_NOT_FOUND');
+  }
+  if (appt.status !== 'confirmed') {
+    throw new AppError(409, `Cannot update sitting for appointment with status '${appt.status}'`, 'INVALID_STATUS_TRANSITION');
   }
 
   const nextSittingCount = appt.currentSitting + 1;
@@ -179,6 +211,9 @@ const submitFeedback = asyncHandler(async (req, res) => {
     throw new AppError(404, 'Appointment not found', 'APPOINTMENT_NOT_FOUND');
   }
   assertOwnerOrAdmin(req, appt);
+  if (appt.status !== 'completed') {
+    throw new AppError(409, 'Feedback can only be submitted for completed appointments', 'INVALID_STATUS_TRANSITION');
+  }
 
   appt.rating = req.body.rating;
   appt.review = req.body.review || '';

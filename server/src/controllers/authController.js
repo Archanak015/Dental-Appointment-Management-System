@@ -1,6 +1,11 @@
 const { User } = require('../models');
 const { AppError, asyncHandler } = require('../middlewares/errorHandler');
-const { formatPhoneNumber, generateAndSendOtp, verifyOtp } = require('../services/otpService');
+const {
+  formatPhoneNumber,
+  generateAndSendOtp,
+  verifyOtp,
+  consumeVerifiedPhone,
+} = require('../services/otpService');
 const {
   hashSecret,
   generateRandomPasswordHash,
@@ -9,6 +14,8 @@ const {
   generateAccessToken,
   generateRefreshToken,
   verifyRefreshToken,
+  generateOtpVerificationToken,
+  verifyOtpVerificationToken,
 } = require('../services/tokenService');
 const { ensureDefaultDoctorAccount } = require('../services/doctorSeedService');
 const logger = require('../config/logger');
@@ -30,7 +37,13 @@ const verifyOtpCode = asyncHandler(async (req, res) => {
   if (!isValid) {
     throw new AppError(400, 'Invalid or Expired OTP', 'INVALID_OTP');
   }
-  return res.json({ success: true, message: 'Verification Successful' });
+  const formattedPhone = formatPhoneNumber(phone);
+  const verificationToken = generateOtpVerificationToken(formattedPhone);
+  return res.json({
+    success: true,
+    message: 'Verification Successful',
+    verificationToken,
+  });
 });
 
 async function authenticateDoctor({ username, phone, credential }) {
@@ -68,7 +81,7 @@ async function authenticateDoctor({ username, phone, credential }) {
 }
 
 const register = asyncHandler(async (req, res) => {
-  const { username, phone, secret, password } = req.body;
+  const { username, phone, secret, password, verificationToken } = req.body;
   const formattedPhone = formatPhoneNumber(phone);
 
   if (secret) {
@@ -84,6 +97,18 @@ const register = asyncHandler(async (req, res) => {
       token,
       refreshToken,
     });
+  }
+
+  if (!password) {
+    const hasVerifiedToken = verifyOtpVerificationToken(verificationToken, formattedPhone);
+    const hasVerifiedSession = hasVerifiedToken || consumeVerifiedPhone(formattedPhone);
+    if (!hasVerifiedSession) {
+      throw new AppError(
+        401,
+        'OTP verification is required before registration',
+        'OTP_VERIFICATION_REQUIRED'
+      );
+    }
   }
 
   const passwordHash = password ? await hashSecret(password) : await generateRandomPasswordHash();
@@ -129,7 +154,7 @@ const register = asyncHandler(async (req, res) => {
 });
 
 const login = asyncHandler(async (req, res) => {
-  const { username, phone, secret, password } = req.body;
+  const { username, phone, secret, password, verificationToken } = req.body;
   const doctorCredential = secret || (!phone ? password : null);
 
   if (doctorCredential) {
@@ -153,9 +178,13 @@ const login = asyncHandler(async (req, res) => {
     throw new AppError(404, 'User not found', 'USER_NOT_FOUND');
   }
 
-  if (user.passwordHash) {
+  const hasVerifiedOtp =
+    verifyOtpVerificationToken(verificationToken, formattedPhone) ||
+    consumeVerifiedPhone(formattedPhone);
+
+  if (!hasVerifiedOtp) {
     if (!password) {
-      throw new AppError(401, 'Password is required', 'PASSWORD_REQUIRED');
+      throw new AppError(401, 'Password or OTP verification is required', 'AUTH_REQUIRED');
     }
     const validPassword = await compareSecret(password, user.passwordHash);
     if (!validPassword) {

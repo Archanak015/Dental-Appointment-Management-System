@@ -111,6 +111,12 @@ jest.mock('../src/models', () => ({
       mockStore.appointments.push(record);
       return mockWrapAppt(record);
     }),
+    findOne: jest.fn(async ({ where } = {}) => {
+      const found = mockStore.appointments.find((a) =>
+        Object.entries(where || {}).every(([key, value]) => a[key] === value)
+      );
+      return found ? mockWrapAppt(found) : null;
+    }),
     findAll: jest.fn(async ({ where } = {}) => {
       let list = [...mockStore.appointments];
       if (where?.UserId !== undefined) {
@@ -177,11 +183,22 @@ describe('Dental Appointment API (Production Engineering Suite)', () => {
     expect(res.text).toContain('Swagger UI');
   });
 
-  test('OTP flow works in demo mode and validates inputs', async () => {
+  test('OTP flow works in demo mode, returns verificationToken, and blocks auth bypass', async () => {
     const invalidPhone = await request(app).post('/send-otp').send({ phone: '123' });
     expect(invalidPhone.status).toBe(400);
     expect(invalidPhone.body.success).toBe(false);
     expect(invalidPhone.body.errorCode).toBe('VALIDATION_ERROR');
+
+    // SQL injection attempt on phone is rejected cleanly by Zod validation
+    const sqliPhone = await request(app).post('/send-otp').send({ phone: "' OR 1=1 --" });
+    expect(sqliPhone.status).toBe(400);
+
+    // Skipping /verify-otp must be rejected on /register
+    const unverifiedRegister = await request(app)
+      .post('/register')
+      .send({ username: 'BypassAttempt', phone: '9876543210', secret: '' });
+    expect(unverifiedRegister.status).toBe(401);
+    expect(unverifiedRegister.body.errorCode).toBe('OTP_VERIFICATION_REQUIRED');
 
     const sendRes = await request(app)
       .post('/send-otp')
@@ -201,6 +218,7 @@ describe('Dental Appointment API (Production Engineering Suite)', () => {
       .send({ phone: '9876543210', otp: '123456' });
     expect(goodOtp.status).toBe(200);
     expect(goodOtp.body.success).toBe(true);
+    expect(goodOtp.body.verificationToken).toBeTruthy();
   });
 
   test('Patient and Doctor authentication issue JWTs and enforce role security', async () => {
@@ -216,10 +234,17 @@ describe('Dental Appointment API (Production Engineering Suite)', () => {
     patientToken = regPatient.body.token;
     refreshToken = regPatient.body.refreshToken;
 
-    // Existing OTP patient re-logging in returns 200 without duplicate error
+    // Existing OTP patient re-logging in with fresh verificationToken returns 200 without duplicate error
+    await request(app).post('/send-otp').send({ phone: '9876543210', name: 'Archana' });
+    const reVerify = await request(app).post('/verify-otp').send({ phone: '9876543210', otp: '123456' });
     const existingOtpPatient = await request(app)
       .post('/register')
-      .send({ username: 'Archana', phone: '9876543210', secret: '' });
+      .send({
+        username: 'Archana',
+        phone: '9876543210',
+        secret: '',
+        verificationToken: reVerify.body.verificationToken,
+      });
     expect(existingOtpPatient.status).toBe(200);
     expect(existingOtpPatient.body.id).toBe(patientUser.id);
     expect(existingOtpPatient.body.token).toBeTruthy();
@@ -265,23 +290,49 @@ describe('Dental Appointment API (Production Engineering Suite)', () => {
     expect(refreshRes.body.token).toBeTruthy();
   });
 
-  test('Appointment booking, approval, completion, and RBAC work end-to-end', async () => {
+  test('Appointment booking, validation, conflict check, approval, sitting, and RBAC work end-to-end', async () => {
     const unauthBook = await request(app)
       .post('/book')
-      .send({ date: '2026-12-20', service: 'General Checkup', UserId: patientUser.id });
+      .send({ date: '2026-12-21', service: 'General Checkup', UserId: patientUser.id });
     expect(unauthBook.status).toBe(401);
+
+    // Past date & Sunday validation
+    const pastBook = await request(app)
+      .post('/book')
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ date: '2020-01-01', service: 'General Checkup', UserId: patientUser.id });
+    expect(pastBook.status).toBe(400);
+
+    const sundayBook = await request(app)
+      .post('/book')
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ date: '2026-12-20', service: 'General Checkup', UserId: patientUser.id });
+    expect(sundayBook.status).toBe(400);
 
     const bookRes = await request(app)
       .post('/book')
       .set('Authorization', `Bearer ${patientToken}`)
       .send({
-        date: '2026-12-20',
+        date: '2026-12-21',
         service: 'General Checkup',
         UserId: patientUser.id,
         totalSittings: 1,
       });
     expect(bookRes.status).toBe(200);
     appointmentId = bookRes.body.id;
+
+    // Second booking on same date to verify slot conflict protection
+    const bookSecond = await request(app)
+      .post('/book')
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({
+        date: '2026-12-21',
+        service: 'Dental Cleaning',
+        UserId: patientUser.id,
+        totalSittings: 1,
+      });
+    expect(bookSecond.status).toBe(200);
+    const secondApptId = bookSecond.body.id;
 
     // Patient cannot access admin appointments list
     const forbiddenAppts = await request(app)
@@ -293,7 +344,14 @@ describe('Dental Appointment API (Production Engineering Suite)', () => {
       .get('/appointments')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(adminAppts.status).toBe(200);
-    expect(adminAppts.body.length).toBe(1);
+    expect(adminAppts.body.length).toBe(2);
+
+    // Feedback rejected before completion
+    const prematureFeedback = await request(app)
+      .put(`/feedback/${appointmentId}`)
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ rating: 5, review: 'Too early' });
+    expect(prematureFeedback.status).toBe(409);
 
     const acceptRes = await request(app)
       .put(`/accept/${appointmentId}`)
@@ -302,11 +360,35 @@ describe('Dental Appointment API (Production Engineering Suite)', () => {
     expect(acceptRes.status).toBe(200);
     expect(acceptRes.body.message).toBe('Confirmed');
 
+    // Slot conflict blocked on server
+    const conflictAccept = await request(app)
+      .put(`/accept/${secondApptId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ time: '10:30 AM' });
+    expect(conflictAccept.status).toBe(409);
+    expect(conflictAccept.body.errorCode).toBe('SLOT_CONFLICT');
+
+    // Patient cancels and deletes second appointment
+    const cancelRes = await request(app)
+      .put(`/decline/${secondApptId}`)
+      .set('Authorization', `Bearer ${patientToken}`);
+    expect(cancelRes.status).toBe(200);
+    const deleteRes = await request(app)
+      .delete(`/appointment/${secondApptId}`)
+      .set('Authorization', `Bearer ${patientToken}`);
+    expect(deleteRes.status).toBe(200);
+
     const completeRes = await request(app)
       .put(`/complete/${appointmentId}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(completeRes.status).toBe(200);
     expect(completeRes.body.message).toBe('Completed');
+
+    // Re-completing completed appointment returns 409
+    const reComplete = await request(app)
+      .put(`/complete/${appointmentId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(reComplete.status).toBe(409);
   });
 
   test('Feedback submission, moderation, and clinic info updates enforce auth and validation', async () => {

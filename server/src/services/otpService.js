@@ -3,7 +3,9 @@ const logger = require('../config/logger');
 
 const DEMO_OTP = '123456';
 const OTP_TTL_MS = 10 * 60 * 1000;
+const VERIFIED_TTL_MS = 10 * 60 * 1000;
 const otpStore = new Map();
+const verifiedPhoneStore = new Map();
 
 function formatPhoneNumber(phone) {
   const raw = String(phone).trim();
@@ -56,10 +58,19 @@ function verifyOtp(phone, otp) {
 
   if (isValidStoredOtp || isDemoFallbackValid) {
     otpStore.delete(formattedNum);
+    verifiedPhoneStore.set(formattedNum, Date.now() + VERIFIED_TTL_MS);
     return true;
   }
 
   return false;
+}
+
+function consumeVerifiedPhone(phone) {
+  const formattedNum = formatPhoneNumber(phone);
+  const expiresAt = verifiedPhoneStore.get(formattedNum);
+  if (!expiresAt) return false;
+  verifiedPhoneStore.delete(formattedNum);
+  return Date.now() <= expiresAt;
 }
 
 module.exports = {
@@ -67,5 +78,7 @@ module.exports = {
   formatPhoneNumber,
   generateAndSendOtp,
   verifyOtp,
+  consumeVerifiedPhone,
   _otpStore: otpStore,
+  _verifiedPhoneStore: verifiedPhoneStore,
 };

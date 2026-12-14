@@ -47,6 +47,7 @@ const schemas = {
     phone: phoneSchema,
     secret: z.string().optional().default(''),
     password: z.string().min(6, 'Password must be at least 6 characters').max(128).optional(),
+    verificationToken: z.string().optional(),
   }),
 
   login: z.object({
@@ -54,6 +55,7 @@ const schemas = {
     phone: phoneSchema.optional(),
     secret: z.string().optional(),
     password: z.string().optional(),
+    verificationToken: z.string().optional(),
   }).refine((data) => Boolean(data.phone || (data.username && (data.secret || data.password))), {
     message: 'Phone or doctor credentials are required',
   }),
