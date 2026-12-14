@@ -45,13 +45,15 @@ module.exports = (sequelize) => {
       },
       passwordHash: {
         type: DataTypes.STRING(255),
-        allowNull: true,
+        allowNull: false,
+        validate: {
+          notEmpty: true,
+        },
       },
     },
     {
       timestamps: true,
       indexes: [
-        { unique: true, fields: ['phone'] },
         { fields: ['role'] },
       ],
     }

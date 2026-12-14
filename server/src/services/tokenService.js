@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const {
@@ -11,6 +12,11 @@ const BCRYPT_ROUNDS = 10;
 
 async function hashSecret(plainText) {
   return bcrypt.hash(String(plainText), BCRYPT_ROUNDS);
+}
+
+async function generateRandomPasswordHash() {
+  const randomPassword = crypto.randomBytes(32).toString('hex');
+  return hashSecret(randomPassword);
 }
 
 async function compareSecret(plainText, hash) {
@@ -84,6 +90,7 @@ function verifyRefreshToken(token) {
 
 module.exports = {
   hashSecret,
+  generateRandomPasswordHash,
   compareSecret,
   verifyAdminSecret,
   generateAccessToken,

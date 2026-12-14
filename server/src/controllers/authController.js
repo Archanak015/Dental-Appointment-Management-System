@@ -3,6 +3,7 @@ const { AppError, asyncHandler } = require('../middlewares/errorHandler');
 const { formatPhoneNumber, generateAndSendOtp, verifyOtp } = require('../services/otpService');
 const {
   hashSecret,
+  generateRandomPasswordHash,
   compareSecret,
   verifyAdminSecret,
   generateAccessToken,
@@ -36,7 +37,7 @@ const register = asyncHandler(async (req, res) => {
   const formattedPhone = formatPhoneNumber(phone);
 
   let role = 'patient';
-  let passwordHash = null;
+  let passwordHash;
 
   if (secret) {
     const isValidAdmin = await verifyAdminSecret(secret);
@@ -54,27 +55,49 @@ const register = asyncHandler(async (req, res) => {
     passwordHash = await hashSecret(secret);
   } else if (password) {
     passwordHash = await hashSecret(password);
+  } else {
+    passwordHash = await generateRandomPasswordHash();
   }
 
   let user = await User.findOne({ where: { phone: formattedPhone } });
+  let isNewUser = false;
+
   if (!user) {
-    user = await User.create({
-      username,
-      phone: formattedPhone,
-      role,
-      passwordHash,
-    });
+    try {
+      user = await User.create({
+        username,
+        phone: formattedPhone,
+        role,
+        passwordHash,
+      });
+      isNewUser = true;
+    } catch (error) {
+      if (error.name === 'SequelizeUniqueConstraintError') {
+        if (password && !secret) {
+          throw new AppError(409, 'Phone number is already registered', 'DUPLICATE_PHONE');
+        }
+        user = await User.findOne({ where: { phone: formattedPhone } });
+        if (!user) throw error;
+      } else {
+        throw error;
+      }
+    }
   } else if (role === 'admin') {
     user.role = 'admin';
     user.username = username;
-    if (passwordHash) user.passwordHash = passwordHash;
+    user.passwordHash = passwordHash;
+    await user.save();
+  } else if (password) {
+    throw new AppError(409, 'Phone number is already registered', 'DUPLICATE_PHONE');
+  } else if (!user.passwordHash) {
+    user.passwordHash = passwordHash;
     await user.save();
   }
 
   const token = generateAccessToken(user);
   const refreshToken = generateRefreshToken(user);
 
-  return res.json({
+  return res.status(isNewUser ? 201 : 200).json({
     ...user.toJSON(),
     token,
     refreshToken,

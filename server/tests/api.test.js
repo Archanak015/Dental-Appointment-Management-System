@@ -72,12 +72,17 @@ jest.mock('../src/models', () => ({
       return found ? mockWrapUser(found) : null;
     }),
     create: jest.fn(async (data) => {
+      if (!data.passwordHash) {
+        const dbErr = new Error("Column 'passwordHash' cannot be null");
+        dbErr.name = 'SequelizeDatabaseError';
+        dbErr.parent = { code: 'ER_BAD_NULL_ERROR', sqlMessage: "Column 'passwordHash' cannot be null" };
+        throw dbErr;
+      }
       const record = {
         id: mockStore.nextUserId++,
         email: null,
         age: null,
         role: 'patient',
-        passwordHash: null,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         ...data,
@@ -200,13 +205,29 @@ describe('Dental Appointment API (Production Engineering Suite)', () => {
     const regPatient = await request(app)
       .post('/register')
       .send({ username: 'Archana', phone: '9876543210', secret: '' });
-    expect(regPatient.status).toBe(200);
+    expect(regPatient.status).toBe(201);
     expect(regPatient.body.role).toBe('patient');
     expect(regPatient.body.token).toBeTruthy();
     expect(regPatient.body.passwordHash).toBeUndefined();
+    expect(mockStore.users[0].passwordHash).toMatch(/^\$2[aby]\$/);
     patientUser = regPatient.body;
     patientToken = regPatient.body.token;
     refreshToken = regPatient.body.refreshToken;
+
+    // Existing OTP patient re-logging in returns 200 without duplicate error
+    const existingOtpPatient = await request(app)
+      .post('/register')
+      .send({ username: 'Archana', phone: '9876543210', secret: '' });
+    expect(existingOtpPatient.status).toBe(200);
+    expect(existingOtpPatient.body.id).toBe(patientUser.id);
+    expect(existingOtpPatient.body.token).toBeTruthy();
+
+    // Password-based duplicate phone registration returns 409 Conflict
+    const dupPasswordReg = await request(app)
+      .post('/register')
+      .send({ username: 'Archana', phone: '9876543210', password: 'Password123!' });
+    expect(dupPasswordReg.status).toBe(409);
+    expect(dupPasswordReg.body.errorCode).toBe('DUPLICATE_PHONE');
 
     const badDoctor = await request(app)
       .post('/register')

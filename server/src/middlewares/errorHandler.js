@@ -35,11 +35,64 @@ function errorHandler(err, req, res, next) {
     });
   }
 
-  if (err && (err.name === 'SequelizeValidationError' || err.name === 'SequelizeUniqueConstraintError')) {
+  if (err && err.name === 'SequelizeUniqueConstraintError') {
+    const field = err.errors?.[0]?.path || 'record';
+    return res.status(409).json({
+      success: false,
+      message: `A record with this ${field} already exists`,
+      errorCode: 'DUPLICATE_RECORD',
+    });
+  }
+
+  if (err && err.name === 'SequelizeValidationError') {
     return res.status(400).json({
       success: false,
       message: err.errors?.[0]?.message || 'Database validation error',
       errorCode: 'DATABASE_VALIDATION_ERROR',
+    });
+  }
+
+  if (err && err.name === 'SequelizeForeignKeyConstraintError') {
+    return res.status(400).json({
+      success: false,
+      message: 'Referenced record does not exist',
+      errorCode: 'INVALID_REFERENCE',
+    });
+  }
+
+  if (
+    err &&
+    (err.name === 'SequelizeConnectionError' ||
+      err.name === 'SequelizeConnectionRefusedError' ||
+      err.name === 'SequelizeAccessDeniedError' ||
+      err.name === 'SequelizeHostNotFoundError')
+  ) {
+    logger.error('Database connection error', { error: err.message });
+    return res.status(503).json({
+      success: false,
+      message: 'Database service unavailable',
+      errorCode: 'DATABASE_UNAVAILABLE',
+    });
+  }
+
+  if (err && err.name === 'SequelizeDatabaseError') {
+    const sqlCode = err.parent?.code || err.original?.code;
+    logger.error('Database query error', {
+      code: sqlCode,
+      error: err.parent?.sqlMessage || err.message,
+      path: req.originalUrl,
+    });
+    if (sqlCode === 'ER_BAD_NULL_ERROR' || sqlCode === 'ER_DATA_TOO_LONG' || sqlCode === 'ER_TRUNCATED_WRONG_VALUE') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid or incomplete data submitted',
+        errorCode: 'DATABASE_CONSTRAINT_ERROR',
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      message: 'Database operation failed',
+      errorCode: 'DATABASE_ERROR',
     });
   }
 
